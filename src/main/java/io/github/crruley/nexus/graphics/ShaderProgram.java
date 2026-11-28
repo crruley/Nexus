@@ -40,7 +40,7 @@ public class ShaderProgram {
                 shader.delete();
             }
 
-            throw new RuntimeException();
+            throw new IllegalStateException("ShaderProgram pipeline is not complete!");
         }
 
         this.shaders = shaders;
@@ -62,7 +62,7 @@ public class ShaderProgram {
                 shader.delete();
             }
 
-            throw new RuntimeException(errorMessage);
+            throw new IllegalStateException(errorMessage);
         }
 
         for (var shader : shaders) {
