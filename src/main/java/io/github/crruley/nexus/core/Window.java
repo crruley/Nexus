@@ -288,7 +288,7 @@ public class Window {
     /**
      * Destroys the {@code Window}.
      */
-    public void destroy() {
+    public void delete() {
         if (!created) {
             return;
         }

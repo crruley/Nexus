@@ -1,30 +1,61 @@
 package io.github.crruley.nexus.graphics;
 
 import io.github.crruley.nexus.core.Window;
+import io.github.crruley.nexus.event.WindowResizeEvent;
 import io.github.crruley.nexus.math.Matrix4;
-import io.github.crruley.nexus.math.Vector3;
 import io.github.crruley.nexus.math.Vector4;
 import io.github.crruley.nexus.scene.Camera;
 import io.github.crruley.nexus.scene.Entity;
 import io.github.crruley.nexus.scene.Light;
 import io.github.crruley.nexus.scene.Transform;
+import io.github.crruley.signal.core.Bus;
+import io.github.crruley.signal.core.Subscribe;
 
 import static org.lwjgl.opengl.GL11.*;
 import static org.lwjgl.opengl.GL13.*;
+import static org.lwjgl.opengl.GL30.*;
 
 public class Renderer {
 
-    /**
-     * Cannot construct {@code Renderer}.
-     */
-    private Renderer() {
+    private int width;
+    private int height;
+    private final Matrix4 viewMatrix;
+    private final Matrix4 projectionMatrix;;
+    private final FrameBuffer mainFrameBuffer;
+    private final FrameBuffer pingFrameBuffer;
+    private final FrameBuffer pongFrameBuffer;
+    private final FrameBuffer outputFrameBuffer;
+
+    public Renderer(int width, int height, Bus bus) {
+        bus.register(this);
+
+        if (width <= 0 || height <= 0) {
+            throw new IllegalArgumentException("Width and height must be greater than zero!");
+        }
+
+        this.width = width;
+        this.height = height;
+        viewMatrix = new Matrix4();
+        projectionMatrix = new Matrix4();
+        mainFrameBuffer = new FrameBuffer(width, height, ColorFormat.RGBA16F, true);
+        pingFrameBuffer = new FrameBuffer(width, height);
+        pongFrameBuffer = new FrameBuffer(width, height);
+        outputFrameBuffer = mainFrameBuffer;
     }
 
-    public static void setDepthMask(boolean depthMask) {
-        glDepthMask(depthMask);
+    public int getWidth() {
+        return width;
     }
 
-    public static void setDepthTesting(boolean depthTesting) {
+    public int getHeight() {
+        return height;
+    }
+
+    public void setViewport(int x, int y, int width, int height) {
+        glViewport(x, y, width, height);
+    }
+
+    public void setDepthTesting(boolean depthTesting) {
         if (depthTesting) {
             glEnable(GL_DEPTH_TEST);
         } else {
@@ -32,7 +63,11 @@ public class Renderer {
         }
     }
 
-    public static void setFaceCulling(boolean faceCulling) {
+    public void setDepthMask(boolean depthMask) {
+        glDepthMask(depthMask);
+    }
+
+    public void setFaceCulling(boolean faceCulling) {
         if (faceCulling) {
             glEnable(GL_CULL_FACE);
         } else {
@@ -40,55 +75,41 @@ public class Renderer {
         }
     }
 
-    public static void setClearColor(Vector4 color) {
+    public void setClearColor(Vector4 color) {
         glClearColor(color.x, color.y, color.z, color.w);
     }
 
-    public static void setViewport(int x, int y, int width, int height) {
-        glViewport(x, y, width, height);
+    public void beginScene(Camera camera) {
+        mainFrameBuffer.bind();
+        setViewport(0, 0, width, height);
+        setDepthTesting(true);
+        setDepthMask(true);
+        setFaceCulling(true);
+        clear();
+
+        Transform transform = camera.getTransform();
+
+        viewMatrix.setView(transform.getInterpolatedPosition(), transform.getInterpolatedRotation());
+        projectionMatrix.setPerspectiveProjection(width, height, camera.getFieldOfView(), camera.getNearPlane(),
+                camera.getFarPlane());
     }
 
-    // TODO Fix over-allocation of Vector3 and Matrix4
-    public static void draw(Window window, ShaderProgram shaderProgram, Camera camera, Entity entity, Light light,
-                            float interpolation) {
-        Transform cameraTransform = camera.getTransform();
-        Transform entityTransform = entity.getTransform();
-        Vector3 interpolatedCameraPosition = new Vector3();
-        Vector3 interpolatedCameraRotation = new Vector3();
-        Vector3 interpolatedEntityPosition = new Vector3();
-        Vector3 interpolatedEntityRotation = new Vector3();
-
-        Vector3.lerp(interpolation, cameraTransform.getPreviousPosition(), cameraTransform.getPosition(),
-                interpolatedCameraPosition);
-        Vector3.lerp(interpolation, cameraTransform.getPreviousRotation(), cameraTransform.getRotation(),
-                interpolatedCameraRotation);
-        Vector3.lerp(interpolation, entityTransform.getPreviousPosition(), entityTransform.getPosition(),
-                interpolatedEntityPosition);
-        Vector3.lerp(interpolation, entityTransform.getPreviousRotation(), entityTransform.getRotation(),
-                interpolatedEntityRotation);
-
-        Matrix4 transformation = new Matrix4();
-        Matrix4 view = new Matrix4();
-        Matrix4 projection = new Matrix4();
-
-        transformation.setTransformation(interpolatedEntityPosition, interpolatedEntityRotation,
-                entityTransform.getScale());
-        view.setView(interpolatedCameraPosition, interpolatedCameraRotation);
-        projection.setPerspectiveProjection(window.getWidth(), window.getHeight(), 90.0F, 0.1F,1000.0F);
-
+    // TODO Support ECS
+    public void draw(ShaderProgram shaderProgram, Entity entity, Light light) {
         shaderProgram.bind();
-        shaderProgram.uploadUniform("transformation", transformation);
-        shaderProgram.uploadUniform("view", view);
-        shaderProgram.uploadUniform("projection", projection);
+        shaderProgram.uploadUniform("transformation", entity.getTransform().getTransformationMatrix());
+        shaderProgram.uploadUniform("view", viewMatrix);
+        shaderProgram.uploadUniform("projection", projectionMatrix);
         shaderProgram.uploadUniform("lightPosition", light.getPosition());
         shaderProgram.uploadUniform("lightColor", light.getColor());
 
-        Mesh model = entity.getModel();
+        Mesh mesh = entity.getMesh();
+        boolean indexed = mesh.getVertexArray().getIndexBuffer() != null;
 
-        model.bind();
+        mesh.bind();
 
-        for (var mesh : model.getSubMeshes()) {
-            Material material = mesh.getMaterial();
+        for (var subMesh : mesh.getSubMeshes()) {
+            Material material = subMesh.getMaterial();
             Texture texture = material.getTexture();
             boolean textured = texture != null;
 
@@ -104,55 +125,92 @@ public class Renderer {
                 texture.bind();
             }
 
-            if (model.getVertexArray().getIndexBuffer() == null) {
-                glDrawArrays(GL_TRIANGLES, 0, mesh.getVertexCount());
+            if (indexed) {
+                glDrawElements(GL_TRIANGLES, subMesh.getIndexCount(), GL_UNSIGNED_INT,
+                        (long) subMesh.getIndexOffset() * Integer.BYTES);
             } else {
-                glDrawElements(GL_TRIANGLES, mesh.getIndexCount(), GL_UNSIGNED_INT, (long) mesh.getIndexOffset() * Integer.BYTES);
+                glDrawArrays(GL_TRIANGLES, 0, subMesh.getVertexCount());
+            }
+
+            if (textured) {
+                texture.unbind();
             }
         }
 
-        model.unbind();
+        mesh.unbind();
         shaderProgram.unbind();
     }
 
-    public static void drawPoints(Window window, ShaderProgram shaderProgram,
-                                  Camera camera, Mesh model, float interpolation) {
-        Transform cameraTransform = camera.getTransform();
-
-        Vector3 interpolatedCameraPosition = new Vector3();
-        Vector3 interpolatedCameraRotation = new Vector3();
-
-        Vector3.lerp(interpolation, cameraTransform.getPreviousPosition(),
-                cameraTransform.getPosition(), interpolatedCameraPosition);
-
-        Vector3.lerp(interpolation, cameraTransform.getPreviousRotation(),
-                cameraTransform.getRotation(), interpolatedCameraRotation);
-
-        Matrix4 view = new Matrix4();
-        Matrix4 projection = new Matrix4();
-
-        view.setView(interpolatedCameraPosition, interpolatedCameraRotation);
-        projection.setPerspectiveProjection(window.getWidth(), window.getHeight(), 90.0F, 0.1F, 1000.0F);
-
+    public void drawPoints(ShaderProgram shaderProgram, Mesh mesh) {
         shaderProgram.bind();
-        shaderProgram.uploadUniform("view", view);
-        shaderProgram.uploadUniform("projection", projection);
-        model.bind();
+        shaderProgram.uploadUniform("view", viewMatrix);
+        shaderProgram.uploadUniform("projection", projectionMatrix);
 
-        for (var mesh : model.getSubMeshes()) {
-            if (model.getVertexArray().getIndexBuffer() == null) {
-                glDrawArrays(GL_POINTS, 0, mesh.getVertexCount());
+        boolean indexed = mesh.getVertexArray().getIndexBuffer() != null;
+
+        mesh.bind();
+
+        for (var subMesh : mesh.getSubMeshes()) {
+            if (indexed) {
+                glDrawElements(GL_POINTS, subMesh.getIndexCount(), GL_UNSIGNED_INT,
+                        (long) subMesh.getIndexOffset() * Integer.BYTES);
             } else {
-                glDrawElements(GL_POINTS, mesh.getIndexCount(), GL_UNSIGNED_INT, (long) mesh.getIndexOffset() * Integer.BYTES);
+                glDrawArrays(GL_POINTS, 0, subMesh.getVertexCount());
             }
         }
 
-        model.unbind();
+        mesh.unbind();
         shaderProgram.unbind();
     }
 
-    public static void clear() {
+    public void endScene() {
+        mainFrameBuffer.unbind();
+    }
+
+    public void present() {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, mainFrameBuffer.getHandle());
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+        glBlitFramebuffer(
+                0, 0, mainFrameBuffer.getWidth(), mainFrameBuffer.getHeight(),
+                0, 0, width, height,
+                GL_COLOR_BUFFER_BIT,
+                GL_NEAREST
+        );
+
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    }
+
+    public void clear() {
         glClear(GL_DEPTH_BUFFER_BIT | GL_COLOR_BUFFER_BIT);
+    }
+
+    public void resize(int width, int height) {
+        if (width <= 0 || height <= 0) {
+            throw new IllegalArgumentException("Width and height must be greater than zero!");
+        }
+        if (width == this.width && height == this.height) {
+            return;
+        }
+
+        mainFrameBuffer.resize(width, height);
+        pingFrameBuffer.resize(width, height);
+        pongFrameBuffer.resize(width, height);
+
+        this.width = width;
+        this.height = height;
+    }
+
+    public void delete() {
+        pongFrameBuffer.delete();
+        pingFrameBuffer.delete();
+        mainFrameBuffer.delete();
+    }
+
+    @Subscribe
+    private void onEvent(WindowResizeEvent event) {
+        Window window = event.getWindow();
+
+        resize(window.getWidth(), window.getHeight());
     }
 
 }

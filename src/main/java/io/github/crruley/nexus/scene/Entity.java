@@ -12,7 +12,7 @@ public class Entity {
         this.transform = transform;
     }
 
-    public Mesh getModel() {
+    public Mesh getMesh() {
         return mesh;
     }
 
@@ -29,7 +29,7 @@ public class Entity {
     }
 
     public void update() {
-        transform.update();
+        transform.snapshot();
     }
 
     public void delete() {

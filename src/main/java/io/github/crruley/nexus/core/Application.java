@@ -7,6 +7,7 @@ import io.github.crruley.nexus.event.SettingsChangeWidthEvent;
 import io.github.crruley.nexus.event.WindowCloseEvent;
 import io.github.crruley.nexus.event.WindowMinimizeEvent;
 import io.github.crruley.nexus.event.WindowResizeEvent;
+import io.github.crruley.nexus.graphics.Renderer;
 import io.github.crruley.signal.core.Bus;
 import io.github.crruley.signal.core.Subscribe;
 
@@ -34,6 +35,11 @@ public abstract class Application {
      * The main {@code Window} for the {@code Application}.
      */
     protected final Window window;
+
+    /**
+     * The main {@code Renderer} for the {@code Application}.
+     */
+    protected Renderer renderer;
 
     /**
      * Whether the {@code Application} is running.
@@ -154,6 +160,9 @@ public abstract class Application {
             }
 
             window.setContextCurrent(true);
+
+            renderer = new Renderer(settings.getWidth(), settings.getHeight(), bus);
+
             onCreate();
 
             if (!window.isVisible()) {
@@ -208,7 +217,8 @@ public abstract class Application {
             }
         } finally {
             onDestroy();
-            window.destroy();
+            renderer.delete();
+            window.delete();
             glfwTerminate();
             bus.unregister(this);
         }
@@ -253,16 +263,6 @@ public abstract class Application {
     @Subscribe
     private void onEvent(SettingsChangeVSyncEvent event) {
         glfwSwapInterval(event.getVSync() ? 1 : 0);
-    }
-
-    /**
-     * Listens for a {@code WindowResizeEvent} and updates the {@code Application} resized state.
-     *
-     * @param event the event listed for.
-     */
-    @Subscribe
-    private void onEvent(WindowResizeEvent event) {
-        glViewport(0, 0, window.getWidth(), window.getHeight());
     }
 
     /**
