@@ -19,7 +19,11 @@ public class Mesh {
      * @param vertexArray the {@link VertexArray}.
      * @param subMeshes   the array of {@link SubMesh} instances.
      */
-    public Mesh(VertexArray vertexArray, SubMesh[] subMeshes) {
+    public Mesh(VertexArray vertexArray, SubMesh... subMeshes) {
+        if (subMeshes == null || subMeshes.length == 0) {
+            throw new IllegalArgumentException("Mesh must have at least one SubMesh!");
+        }
+
         this.vertexArray = vertexArray;
         this.subMeshes = subMeshes;
     }
